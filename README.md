@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/kilat-banner.svg" alt="Kilat Blockchain Banner" width="100%" />
+</p>
+
 # Kilat Blockchain
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -34,6 +38,10 @@ Lightweight, modular blockchain written in Rust with Proof-of-Authority (PoA) co
 ---
 
 ## Project Structure
+
+<p align="center">
+  <img src="assets/kilat-architecture.svg" alt="Kilat Workspace Architecture" width="100%" />
+</p>
 
 ```text
 kilat/
