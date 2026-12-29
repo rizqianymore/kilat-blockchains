@@ -1,8 +1,7 @@
 use chain_core::{format_amount, COIN_TICKER};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, Tabs, Wrap};
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Tabs, Wrap};
 use ratatui::Frame;
 
 use super::state::{SendField, Tab, TuiState};
@@ -50,39 +49,15 @@ pub fn draw_ui(f: &mut Frame, app: &TuiState) {
 }
 
 fn draw_header(f: &mut Frame, app: &TuiState, area: Rect) {
-    let status_pill = if app.status.is_some() {
-        Span::styled(
-            " ● ONLINE ",
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        )
+    let state_label = if app.status.is_some() {
+        "ONLINE"
     } else {
-        Span::styled(
-            " ● OFFLINE ",
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-        )
+        "OFFLINE"
     };
-    let header = Paragraph::new(Line::from(vec![
-        Span::styled(
-            " KILAT WALLET ",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ),
-        status_pill,
-        Span::styled(
-            format!(" | {} ", app.message),
-            Style::default().fg(Color::Gray),
-        ),
-    ]))
-    .wrap(Wrap { trim: true })
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::DarkGray)),
-    );
+    let text = format!("KILAT WALLET [{state_label}] - {}", app.message);
+    let header = Paragraph::new(text)
+        .wrap(Wrap { trim: true })
+        .block(Block::default().borders(Borders::ALL));
     f.render_widget(header, area);
 }
 
@@ -97,74 +72,35 @@ fn draw_wallet_panel(f: &mut Frame, app: &TuiState, area: Rect) {
         .as_ref()
         .map(|b| b.nonce.to_string())
         .unwrap_or_else(|| "-".into());
-    let (node_line, height_line) = match &app.status {
-        Some(s) => (
-            format!("Node    : {} ({})", s.node_id, s.chain_id),
-            format!("Height  : {}  |  Mempool: {}", s.tip_height, s.mempool_size),
+    let node_str = match &app.status {
+        Some(s) => format!(
+            "Node    : {} ({})\nHeight  : {} | Mempool: {}",
+            s.node_id, s.chain_id, s.tip_height, s.mempool_size
         ),
-        None => ("Node    : offline".to_string(), "Height  : -".to_string()),
+        None => "Node    : offline".to_string(),
     };
-    let (supply_line, reward_line) = match &app.supply {
-        Some(s) => (
-            format!(
-                "Supply  : {} / {} {COIN_TICKER}",
-                s.circulating_formatted,
-                format_amount(s.max_supply)
-            ),
-            format!(
-                "Reward  : {} {COIN_TICKER} / block",
-                format_amount(s.next_block_reward)
-            ),
+    let supply_str = match &app.supply {
+        Some(s) => format!(
+            "Supply  : {} / {} {COIN_TICKER}\nReward  : {} {COIN_TICKER} / block",
+            s.circulating_formatted,
+            format_amount(s.max_supply),
+            format_amount(s.next_block_reward)
         ),
-        None => ("Supply  : -".to_string(), "Reward  : -".to_string()),
+        None => "Supply  : -".to_string(),
     };
-    let mode_line = if app.keypair.is_some() {
-        "Mode    : Unlocked (Send enabled)"
+    let mode_str = if app.keypair.is_some() {
+        "Mode    : Unlocked"
     } else {
         "Mode    : Read-only"
     };
 
-    let info = Paragraph::new(vec![
-        Line::from(vec![
-            Span::styled("Address : ", Style::default().fg(Color::Cyan)),
-            Span::raw(&app.address),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("Balance : ", Style::default().fg(Color::Cyan)),
-            Span::styled(
-                bal_str,
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Nonce   : ", Style::default().fg(Color::Cyan)),
-            Span::raw(nonce_str),
-        ]),
-        Line::from(""),
-        Line::from(node_line),
-        Line::from(height_line),
-        Line::from(supply_line),
-        Line::from(reward_line),
-        Line::from(Span::styled(
-            mode_line,
-            Style::default().fg(if app.keypair.is_some() {
-                Color::Green
-            } else {
-                Color::DarkGray
-            }),
-        )),
-    ])
-    .wrap(Wrap { trim: false })
-    .block(
-        Block::default()
-            .title(" Wallet & Node ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Cyan)),
+    let body = format!(
+        "Address : {}\nBalance : {bal_str}\nNonce   : {nonce_str}\n\n{node_str}\n{supply_str}\n{mode_str}",
+        app.address
     );
+    let info = Paragraph::new(body)
+        .wrap(Wrap { trim: false })
+        .block(Block::default().title("Wallet").borders(Borders::ALL));
     f.render_widget(info, area);
 }
 
@@ -176,38 +112,24 @@ fn draw_qr_panel(f: &mut Frame, app: &TuiState, area: Rect) {
         .next()
         .map(|l| l.chars().count() as u16)
         .unwrap_or(0);
-    let qr_inner_h = area.height.saturating_sub(2);
-    let qr_inner_w = area.width.saturating_sub(2);
-    let qr_content = if qr_inner_h >= qr_lines && qr_inner_w >= qr_cols {
-        app.qr_text.as_str()
-    } else {
-        "Window too small for full QR.\nMaximize terminal or run:\n\n  wallet-cli qr <address>"
-    };
-    let qr = Paragraph::new(qr_content).block(
-        Block::default()
-            .title(" Receive QR ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Cyan)),
-    );
+    let qr_content =
+        if area.height.saturating_sub(2) >= qr_lines && area.width.saturating_sub(2) >= qr_cols {
+            app.qr_text.as_str()
+        } else {
+            "Window too small for QR.\nUse: wallet-cli qr <address>"
+        };
+    let qr = Paragraph::new(qr_content).block(Block::default().title("QR").borders(Borders::ALL));
     f.render_widget(qr, area);
 }
 
 fn draw_tabs(f: &mut Frame, app: &TuiState, area: Rect) {
-    let tabs = Tabs::new(vec![" History ", " Send ", " Blocks ", " Mining "])
+    let tabs = Tabs::new(vec!["History", "Send", "Blocks", "Mining"])
         .select(app.tab.index())
-        .highlight_style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        )
+        .highlight_style(Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(Color::DarkGray))
-                .title(" Tab: switch | m: mine block | r: refresh | q: quit "),
+                .title("Tab: switch | m: mine | r: refresh | q: quit"),
         );
     f.render_widget(tabs, area);
 }
@@ -241,19 +163,14 @@ fn draw_history_tab(f: &mut Frame, app: &TuiState, area: Rect) {
         Row::new(vec!["Block", "Tx Hash", "To", "Amount"])
             .style(Style::default().add_modifier(Modifier::BOLD)),
     )
-    .block(
-        Block::default()
-            .title(" Recent Transactions ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded),
-    );
+    .block(Block::default().title("Transactions").borders(Borders::ALL));
     f.render_widget(table, area);
 }
 
 fn draw_send_tab(f: &mut Frame, app: &TuiState, area: Rect) {
     let marker = |f: SendField| if app.active_field == f { ">" } else { " " };
     let form = Paragraph::new(format!(
-        "{} To     : {}\n{} Amount : {} {COIN_TICKER}\n{} Fee    : {} {COIN_TICKER}\n\n[Up/Down] field  |  [Enter] submit tx  |  [Esc] quit",
+        "{} To     : {}\n{} Amount : {} {COIN_TICKER}\n{} Fee    : {} {COIN_TICKER}\n\nUp/Down: field | Enter: send | Esc: quit",
         marker(SendField::To),
         app.to_input,
         marker(SendField::Amount),
@@ -262,12 +179,7 @@ fn draw_send_tab(f: &mut Frame, app: &TuiState, area: Rect) {
         app.fee_input
     ))
     .wrap(Wrap { trim: false })
-    .block(
-        Block::default()
-            .title(" Send KLT ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded),
-    );
+    .block(Block::default().title("Send").borders(Borders::ALL));
     f.render_widget(form, area);
 }
 
@@ -299,12 +211,7 @@ fn draw_blocks_tab(f: &mut Frame, app: &TuiState, area: Rect) {
         Row::new(vec!["Height", "Hash", "Txs", "Proposer"])
             .style(Style::default().add_modifier(Modifier::BOLD)),
     )
-    .block(
-        Block::default()
-            .title(" Latest Blocks ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded),
-    );
+    .block(Block::default().title("Blocks").borders(Borders::ALL));
     f.render_widget(table, area);
 }
 
@@ -313,11 +220,6 @@ fn draw_mining_tab(f: &mut Frame, app: &TuiState, area: Rect) {
         .status
         .as_ref()
         .map(|s| s.validator_address.as_str())
-        .unwrap_or("-");
-    let next = app
-        .status
-        .as_ref()
-        .map(|s| s.next_proposer.as_str())
         .unwrap_or("-");
     let reward = app
         .supply
@@ -329,15 +231,10 @@ fn draw_mining_tab(f: &mut Frame, app: &TuiState, area: Rect) {
         .as_ref()
         .map(|s| s.tip_height.to_string())
         .unwrap_or_else(|| "-".into());
-    let mining_info = Paragraph::new(format!(
-        "Consensus : PoA Round-Robin\nThis node : {validator}\nNext proposer : {next}\nHeight    : {height}\nReward    : {reward} per block (always paid to the proposer)\n\nPress [m] to ask this node to produce the next block. It only works\nwhen this node is the scheduled proposer and holds its validator key."
+    let info = Paragraph::new(format!(
+        "Validator : {validator}\nHeight    : {height}\nReward    : {reward} / block\n\nPress m to mine a block."
     ))
     .wrap(Wrap { trim: false })
-    .block(
-        Block::default()
-            .title(" Mining / Block Production ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded),
-    );
-    f.render_widget(mining_info, area);
+    .block(Block::default().title("Mining").borders(Borders::ALL));
+    f.render_widget(info, area);
 }

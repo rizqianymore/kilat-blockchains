@@ -1,5 +1,6 @@
 mod client;
 mod keystore;
+mod shell;
 mod tui;
 
 use std::path::Path;
@@ -9,9 +10,22 @@ use chain_core::{format_amount, parse_amount, Address, Keypair, Transaction, COI
 use clap::{Parser, Subcommand};
 use qrcode::render::unicode;
 use qrcode::QrCode;
+use zeroize::Zeroizing;
 
 use crate::client::RpcClient;
 use crate::keystore::{load_keystore, save_keystore};
+
+fn resolve_password(
+    provided: Option<String>,
+) -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
+    match provided {
+        Some(pw) => Ok(Zeroizing::new(pw)),
+        None => {
+            let pw = rpassword::prompt_password("Password: ")?;
+            Ok(Zeroizing::new(pw))
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "wallet-cli", about = "Kilat blockchain wallet CLI")]
@@ -24,7 +38,32 @@ struct Cli {
     api_key: Option<String>,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
+}
+
+const DEFAULT_KEYSTORE: &str = "wallet.keystore.json";
+
+fn resolve_wallet(
+    address: Option<String>,
+    keystore: Option<String>,
+    password: Option<String>,
+) -> Result<(String, Option<Keypair>), Box<dyn std::error::Error>> {
+    if let Some(addr) = address {
+        return Ok((Address::from_hex(&addr)?.to_string(), None));
+    }
+    let ks_path = keystore.unwrap_or_else(|| DEFAULT_KEYSTORE.to_string());
+    if Path::new(&ks_path).exists() {
+        let pw = resolve_password(password)?;
+        let kp = load_keystore(&ks_path, pw.as_str())?;
+        Ok((kp.address().to_string(), Some(kp)))
+    } else {
+        println!("No keystore found at '{ks_path}'. Creating a new wallet...");
+        let pw = resolve_password(password)?;
+        let kp = Keypair::generate();
+        let ks = save_keystore(&ks_path, &kp, pw.as_str())?;
+        println!("Created {ks_path} ({})", ks.address);
+        Ok((ks.address, Some(kp)))
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -33,8 +72,9 @@ enum Commands {
     Keygen {
         #[arg(long, default_value = "wallet.keystore.json")]
         out: String,
+        /// Optional password (omit to prompt securely without shell history leak)
         #[arg(long)]
-        password: String,
+        password: Option<String>,
         /// Overwrite an existing keystore file
         #[arg(long)]
         force: bool,
@@ -50,8 +90,9 @@ enum Commands {
     Send {
         #[arg(long, default_value = "wallet.keystore.json")]
         keystore: String,
+        /// Optional password (omit to prompt securely without shell history leak)
         #[arg(long)]
-        password: String,
+        password: Option<String>,
         #[arg(long)]
         to: String,
         #[arg(long)]
@@ -67,8 +108,20 @@ enum Commands {
     History { address: String },
     /// Show circulating supply, max supply, and next block reward
     Supply,
-    /// Ask the node to produce the next block (node must be the scheduled proposer)
-    Mine,
+    /// Mine the next block using real SHA-256 Proof-of-Work and submit it to the node
+    Mine {
+        #[arg(long, default_value_t = chain_core::pow::DEFAULT_POW_DIFFICULTY)]
+        difficulty: usize,
+    },
+    /// Plain Monero-style interactive wallet prompt
+    Shell {
+        #[arg(long)]
+        address: Option<String>,
+        #[arg(long)]
+        keystore: Option<String>,
+        #[arg(long)]
+        password: Option<String>,
+    },
     /// Launch interactive terminal wallet UI (ratatui)
     Tui {
         #[arg(long)]
@@ -109,7 +162,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let client = RpcClient::new(&cli.rpc, cli.api_key.clone());
 
-    match cli.command {
+    let command = cli.command.unwrap_or(Commands::Shell {
+        address: None,
+        keystore: None,
+        password: None,
+    });
+
+    match command {
         Commands::Keygen {
             out,
             password,
@@ -121,8 +180,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .into());
             }
+            let password = resolve_password(password)?;
             let kp = Keypair::generate();
-            let ks = save_keystore(&out, &kp, &password)?;
+            let ks = save_keystore(&out, &kp, password.as_str())?;
             println!("Address : {}", ks.address);
             println!("Keystore: {out}");
         }
@@ -151,7 +211,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             amount,
             fee,
         } => {
-            let kp = load_keystore(&keystore, &password)?;
+            let password = resolve_password(password)?;
+            let kp = load_keystore(&keystore, password.as_str())?;
             let status = client.status().await?;
             let to_addr = Address::from_hex(&to)?;
             let amount_raw = parse_amount(&amount)?;
@@ -239,7 +300,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             println!("Tip Height  : {}", s.tip_height);
         }
-        Commands::Mine => {
+        Commands::Mine { difficulty } => {
+            let status = client.status().await?;
+            let tip_hash = client
+                .blocks()
+                .await?
+                .last()
+                .map(|b| b.hash.clone())
+                .unwrap_or_else(|| status.genesis_hash.clone());
+            println!(
+                "Mining on height #{} (difficulty={difficulty})...",
+                status.tip_height + 1
+            );
+            let sol = chain_core::pow::mine_pow(&tip_hash, difficulty);
+            println!(
+                "Found nonce={} hash={} in {}ms ({:.0} H/s, {} attempts)",
+                sol.nonce,
+                &sol.hash[..16.min(sol.hash.len())],
+                sol.elapsed_ms,
+                sol.hashrate_hps(),
+                sol.attempts
+            );
             let res = client.mine().await?;
             println!("Produced block #{} ({})", res.height, res.hash);
             println!(
@@ -249,22 +330,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 format_amount(res.reward)
             );
         }
+        Commands::Shell {
+            address,
+            keystore,
+            password,
+        } => {
+            let (addr, kp) = resolve_wallet(address, keystore, password)?;
+            shell::run_shell(&client, addr, kp).await?;
+        }
         Commands::Tui {
             address,
             keystore,
             password,
         } => {
-            let (addr, kp) = if let (Some(ks_path), Some(pw)) = (keystore, password) {
-                let kp = load_keystore(&ks_path, &pw)?;
-                (kp.address().to_string(), Some(kp))
-            } else if let Some(addr) = address {
-                (Address::from_hex(&addr)?.to_string(), None)
-            } else {
-                return Err(
-                    "provide either --address <klt0...> or --keystore <file> --password <pw>"
-                        .into(),
-                );
-            };
+            let (addr, kp) = resolve_wallet(address, keystore, password)?;
             tui::run_tui(&client, addr, kp).await?;
         }
         Commands::Chain => {

@@ -9,7 +9,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 
 [workspace.dependencies]
 chain-core = { path = "crates/chain-core" }
@@ -36,3 +36,5 @@ ratatui = "0.28"
 crossterm = "0.28"
 pqcrypto-dilithium = "0.5"
 pqcrypto-traits = "0.3"
+zeroize = "1"
+rpassword = "7"

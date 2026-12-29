@@ -19,3 +19,5 @@ hex.workspace = true
 qrcode.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
+zeroize.workspace = true
+rpassword.workspace = true

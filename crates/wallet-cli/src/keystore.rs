@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::io::Write;
 use std::path::Path;
 
@@ -10,6 +11,7 @@ use base64::Engine;
 use chain_core::Keypair;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 pub const KEYSTORE_VERSION: u8 = 2;
 const SALT_BYTES: usize = 16;
@@ -26,11 +28,12 @@ pub struct KdfParams {
 
 impl Default for KdfParams {
     fn default() -> Self {
-        // OWASP 2024 minimum for Argon2id: 19 MiB, 2 iterations, 1 lane.
+        // RFC 9106 second recommendation (memory-constrained high security):
+        // 64 MiB, 3 iterations, 4 lanes. Existing keystores keep their stored params.
         Self {
-            m_cost: 19_456,
-            t_cost: 2,
-            p_cost: 1,
+            m_cost: 65_536,
+            t_cost: 3,
+            p_cost: 4,
         }
     }
 }
@@ -55,13 +58,13 @@ fn derive_key(
     password: &str,
     salt: &[u8],
     kdf: &KdfParams,
-) -> Result<[u8; 32], Box<dyn std::error::Error>> {
+) -> Result<Zeroizing<[u8; 32]>, Box<dyn std::error::Error>> {
     let params = Params::new(kdf.m_cost, kdf.t_cost, kdf.p_cost, None)
         .map_err(|e| format!("invalid argon2 parameters: {e}"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     argon
-        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .hash_password_into(password.as_bytes(), salt, key.as_mut())
         .map_err(|e| format!("argon2 error: {e}"))?;
     Ok(key)
 }
@@ -104,8 +107,8 @@ pub fn save_keystore(
 
     let kdf = KdfParams::default();
     let key = derive_key(password, &salt, &kdf)?;
-    let cipher = Aes256Gcm::new_from_slice(&key)?;
-    let secret = keypair.secret_bytes();
+    let cipher = Aes256Gcm::new_from_slice(key.as_ref())?;
+    let secret = Zeroizing::new(keypair.secret_bytes());
     let address = keypair.address().to_string();
 
     // The address is authenticated data: swapping it in the JSON makes decryption fail.
@@ -169,24 +172,26 @@ pub fn load_keystore(
 
     let address = chain_core::Address::from_hex(&ks.address)?;
     let key = derive_key(password, &salt, &ks.kdf)?;
-    let cipher = Aes256Gcm::new_from_slice(&key)?;
+    let cipher = Aes256Gcm::new_from_slice(key.as_ref())?;
     // Version 1 keystores were sealed without associated data; newer ones bind
     // the address into the AEAD tag.
-    let plaintext = if ks.version >= 2 {
-        cipher.decrypt(
-            Nonce::from_slice(&nonce_bytes),
-            Payload {
-                msg: ciphertext.as_slice(),
-                aad: address.as_str().as_bytes(),
-            },
-        )
-    } else {
-        cipher.decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
-    }
-    .map_err(|_| "failed to decrypt keystore (wrong password or tampered file)")?;
-    let secret: [u8; 32] = plaintext
-        .try_into()
-        .map_err(|_| "invalid decrypted key length")?;
+    let plaintext = Zeroizing::new(
+        if ks.version >= 2 {
+            cipher.decrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: ciphertext.as_slice(),
+                    aad: address.as_str().as_bytes(),
+                },
+            )
+        } else {
+            cipher.decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
+        }
+        .map_err(|_| "failed to decrypt keystore (wrong password or tampered file)")?,
+    );
+    let secret = Zeroizing::new(
+        <[u8; 32]>::try_from(plaintext.as_slice()).map_err(|_| "invalid decrypted key length")?,
+    );
     let keypair = Keypair::from_secret_bytes(&secret);
     if keypair.address() != address {
         return Err("keystore address does not match the decrypted key".into());
