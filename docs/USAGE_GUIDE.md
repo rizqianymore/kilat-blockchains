@@ -59,16 +59,16 @@ Simply run with no flags:
 ./target/release/wallet-cli
 ```
 - If `wallet.keystore.json` **does not exist**, it prompts for a new hidden password (never written to `.bash_history`) and creates one.
-- If `wallet.keystore.json` **already exists**, it prompts for your password and opens `[wallet klt0...]:`.
+- If `wallet.keystore.json` **already exists**, it prompts for your password and opens `[wallet klt1...]:`.
 
 Commands inside the prompt:
 
 | Command | Description |
 | :--- | :--- |
 | `help` | Show available commands |
-| `address` | Show wallet `klt0...` address |
+| `address` | Show wallet `klt1...` address |
 | `balance` | Show `KLT` balance and nonce |
-| `transfer <to> <amount> [fee]` | Send `KLT` (e.g. `transfer klt0... 2.5 0.0001`) |
+| `transfer <to> <amount> [fee]` | Send `KLT` (e.g. `transfer klt1... 2.5 0.0001`) |
 | `tx <hash>` | Look up transaction status (`pending` / `confirmed`) |
 | `history` | Show recent incoming/outgoing transactions |
 | `blocks` | Show the 10 latest blocks |
@@ -81,19 +81,38 @@ Commands inside the prompt:
 ### One-Shot Commands (Direct CLI)
 ```bash
 # Check balance
-./target/release/wallet-cli balance klt0...
+./target/release/wallet-cli balance klt1...
 
 # Send 1.5 KLT (password prompted interactively without echo)
-./target/release/wallet-cli send --keystore wallet.keystore.json --to klt0... --amount 1.5
+./target/release/wallet-cli send --keystore wallet.keystore.json --to klt1... --amount 1.5
 
 # Run PoW mining with custom difficulty
 ./target/release/wallet-cli mine --difficulty 4
 
 # Print QR code
-./target/release/wallet-cli qr klt0...
+./target/release/wallet-cli qr klt1...
 
 # Launch simple TUI mode (optional)
 ./target/release/wallet-cli tui
+```
+
+### Advanced: Hybrid PQ, Time-Lock, Multisig, and Light-Client Proofs
+```bash
+# Hybrid post-quantum keystore and transaction
+./target/release/wallet-cli keygen --out pq.keystore.json --pq
+./target/release/wallet-cli send --keystore pq.keystore.json --to klt1... --amount 1.5 --pq
+
+# Time-locked transfer (not includable before the unix timestamp)
+./target/release/wallet-cli send --keystore wallet.keystore.json --to klt1... \
+  --amount 10 --lock-until 1800000000
+
+# 2-of-3 native multisig: sender + 2 co-signers must approve
+./target/release/wallet-cli send --keystore owner.keystore.json --to klt1... --amount 5 \
+  --multisig-threshold 2 --approvers klt1...,klt1...,klt1... \
+  --co-keystore bob.keystore.json --co-keystore carol.keystore.json
+
+# Verify an account's balance against the block's authenticated state root
+./target/release/wallet-cli proof klt1...
 ```
 
 ---
@@ -138,8 +157,9 @@ node examples/client.mjs
 | `GET` | `/supply` | Circulating supply, `max_supply`, `next_block_reward` |
 | `GET` | `/peers` | Configured P2P peer list |
 | `GET` | `/mempool` | Pending mempool transactions |
-| `GET` | `/balance/:address` | Balance & nonce for `klt0...` |
-| `GET` | `/address/:address/txs` | Recent transaction history for `klt0...` |
+| `GET` | `/balance/:address` | Balance & nonce for `klt1...` |
+| `GET` | `/proof/:address` | Merkle inclusion proof + tip `state_root` |
+| `GET` | `/address/:address/txs` | Recent transaction history for `klt1...` |
 | `GET` | `/blocks` | Latest blocks |
 | `GET` | `/blocks/:height` | Block detail by height |
 | `POST` | `/tx` | Submit a signed transaction (JSON) |

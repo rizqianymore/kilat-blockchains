@@ -6,14 +6,17 @@ mod tui;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chain_core::{format_amount, parse_amount, Address, Keypair, Transaction, COIN_TICKER};
+use chain_core::pq::PqKeypair;
+use chain_core::{
+    format_amount, parse_amount, verify_state_proof, Address, Keypair, TxBuilder, COIN_TICKER,
+};
 use clap::{Parser, Subcommand};
 use qrcode::render::unicode;
 use qrcode::QrCode;
 use zeroize::Zeroizing;
 
 use crate::client::RpcClient;
-use crate::keystore::{load_keystore, save_keystore};
+use crate::keystore::{load_keystore, load_keystore_full, save_keystore, save_pq_keystore};
 
 fn resolve_password(
     provided: Option<String>,
@@ -25,6 +28,11 @@ fn resolve_password(
             Ok(Zeroizing::new(pw))
         }
     }
+}
+
+fn prompt_password_for(label: &str) -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
+    let pw = rpassword::prompt_password(format!("Password for {label}: "))?;
+    Ok(Zeroizing::new(pw))
 }
 
 #[derive(Parser, Debug)]
@@ -78,8 +86,11 @@ enum Commands {
         /// Overwrite an existing keystore file
         #[arg(long)]
         force: bool,
+        /// Also generate a Dilithium3 keypair for hybrid post-quantum signing
+        #[arg(long)]
+        pq: bool,
     },
-    /// Print the klt0 address derived from a 32-byte hex secret (genesis tooling)
+    /// Print the klt1 address derived from a 32-byte hex secret (genesis tooling)
     Addr {
         #[arg(long)]
         secret_hex: String,
@@ -99,7 +110,27 @@ enum Commands {
         amount: String,
         #[arg(long, default_value = "0.00000001")]
         fee: String,
+        /// Sign with both Ed25519 and Dilithium3 (keystore must be created with --pq)
+        #[arg(long)]
+        pq: bool,
+        /// Unix timestamp before which this transaction may not be included (time-lock)
+        #[arg(long, default_value_t = 0)]
+        lock_until: u64,
+        /// Native multisig: number of approver signatures required in addition to the sender
+        #[arg(long)]
+        multisig_threshold: Option<u8>,
+        /// Comma-separated klt1 addresses allowed to approve the transaction
+        #[arg(long)]
+        approvers: Option<String>,
+        /// Extra keystores that co-sign the transaction (repeatable)
+        #[arg(long = "co-keystore")]
+        co_keystores: Vec<String>,
+        /// Password used for all --co-keystore files (omit to prompt per file)
+        #[arg(long)]
+        co_password: Option<String>,
     },
+    /// Fetch and verify a Merkle state proof for an address (light-client check)
+    Proof { address: String },
     /// Look up transaction status by hash
     Tx { hash: String },
     /// Show QR code in terminal for any KLT address (e.g. for receiving funds)
@@ -173,6 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             out,
             password,
             force,
+            pq,
         } => {
             if Path::new(&out).exists() && !force {
                 return Err(format!(
@@ -182,9 +214,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let password = resolve_password(password)?;
             let kp = Keypair::generate();
-            let ks = save_keystore(&out, &kp, password.as_str())?;
+            let ks = if pq {
+                let pq_keypair = PqKeypair::generate();
+                let ks = save_pq_keystore(&out, &kp, &pq_keypair, password.as_str())?;
+                println!(
+                    "PQ key  : dilithium3 ({}...)",
+                    &hex::encode(pq_keypair.public_key_bytes())[..16]
+                );
+                ks
+            } else {
+                save_keystore(&out, &kp, password.as_str())?
+            };
             println!("Address : {}", ks.address);
-            println!("Keystore: {out}");
+            println!(
+                "Keystore: {out} (v{}, {})",
+                ks.version,
+                if pq { "hybrid PQ" } else { "ed25519" }
+            );
         }
         Commands::Addr { secret_hex } => {
             let bytes = hex::decode(secret_hex.trim())?;
@@ -210,9 +256,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             to,
             amount,
             fee,
+            pq,
+            lock_until,
+            multisig_threshold,
+            approvers,
+            co_keystores,
+            co_password,
         } => {
             let password = resolve_password(password)?;
-            let kp = load_keystore(&keystore, password.as_str())?;
+            let loaded = load_keystore_full(&keystore, password.as_str())?;
+            if pq && loaded.pq.is_none() {
+                return Err(
+                    "keystore has no post-quantum key; create one with `keygen --pq`".into(),
+                );
+            }
             let status = client.status().await?;
             let to_addr = Address::from_hex(&to)?;
             let amount_raw = parse_amount(&amount)?;
@@ -221,19 +278,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("amount must be greater than zero".into());
             }
 
+            let approvers: Vec<Address> = approvers
+                .as_deref()
+                .map(|list| {
+                    list.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(Address::from_hex)
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            match (multisig_threshold, approvers.is_empty()) {
+                (Some(_), true) => return Err("--multisig-threshold requires --approvers".into()),
+                (None, false) => return Err("--approvers requires --multisig-threshold".into()),
+                _ => {}
+            }
+
+            // Co-signers are loaded once; their signatures are re-created for
+            // every retry because the canonical payload includes the nonce.
+            let mut cosigners = Vec::new();
+            for co in &co_keystores {
+                if !Path::new(co).exists() {
+                    return Err(format!("co-signer keystore '{co}' not found").into());
+                }
+                let pw = match &co_password {
+                    Some(pw) => Zeroizing::new(pw.clone()),
+                    None => prompt_password_for(co)?,
+                };
+                cosigners.push(load_keystore(co, pw.as_str())?);
+            }
+
             // Retry once on a nonce race (another wallet spent from this key).
             let mut attempt = 0u8;
             let res = loop {
-                let acct = client.balance(kp.address().as_str()).await?;
-                let tx = Transaction::new_signed(
-                    &kp,
+                let acct = client.balance(loaded.address.as_str()).await?;
+                let mut builder = TxBuilder::new(
+                    &loaded.keypair,
                     status.chain_id.clone(),
                     to_addr.clone(),
                     amount_raw,
                     fee_raw,
                     acct.nonce,
                     now_secs(),
-                )?;
+                )
+                .with_unlock_time(lock_until);
+                if let Some(threshold) = multisig_threshold {
+                    builder = builder.with_multisig(threshold, approvers.clone());
+                }
+                let mut tx = if pq {
+                    let pq_key = loaded
+                        .pq
+                        .as_ref()
+                        .ok_or("keystore has no post-quantum key")?;
+                    builder.sign_hybrid(&loaded.keypair, pq_key)?
+                } else {
+                    builder.sign_ed25519(&loaded.keypair)?
+                };
+                for co in &cosigners {
+                    tx.add_approval(co)?;
+                }
+                tx.verify_signature().map_err(|e| e.to_string())?;
+
                 match client.submit_tx(&tx).await {
                     Ok(res) => break res,
                     Err(e) if attempt == 0 && is_nonce_error(e.as_ref()) => {
@@ -245,6 +351,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             println!("Submitted tx: {}", res.tx_hash);
             println!("Status      : {}", res.status);
+            if pq {
+                println!("Signature   : hybrid ed25519 + dilithium3");
+            }
+            if multisig_threshold.is_some() {
+                println!(
+                    "Multisig    : {} cosigner(s) loaded, policy enforced on-chain",
+                    cosigners.len()
+                );
+            }
+            if lock_until > 0 {
+                println!("Time lock   : not includable before unix {lock_until}");
+            }
         }
         Commands::Tx { hash } => {
             let info = client.tx_lookup(&hash).await?;
@@ -260,6 +378,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 format_amount(info.transaction.amount),
                 format_amount(info.transaction.fee)
             );
+        }
+        Commands::Proof { address } => {
+            let normalized = Address::from_hex(&address)?;
+            let response = client.proof(normalized.as_str()).await?;
+            verify_state_proof(&response.state_root, &response.proof)?;
+            println!(
+                "Verified proof for {} at block #{}",
+                response.address, response.height
+            );
+            println!(
+                "Balance : {} {COIN_TICKER} ({} base units)",
+                format_amount(response.balance),
+                response.balance
+            );
+            println!("Nonce   : {}", response.nonce);
+            println!("State   : {}", response.state_root);
         }
         Commands::Qr { address } => {
             let normalized = Address::from_hex(&address)?;
@@ -366,6 +500,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "open"
                 }
             );
+            if !status.state_root.is_empty() {
+                println!("State root: {}", status.state_root);
+            }
             let blocks = client.blocks().await?;
             for b in blocks {
                 println!(

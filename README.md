@@ -16,9 +16,11 @@ Lightweight, modular blockchain written in Rust with Proof-of-Authority (PoA) co
 ## Features
 
 - **Core Protocol (`chain-core`)**
-  - Prefixed `klt0<hex>` account addresses (Ed25519)
-  - Hybrid Post-Quantum signatures (`Ed25519 + Dilithium3 / ML-DSA-65`, backwards compatible)
-  - **RFC 6962** domain-separated binary Merkle tree (`0x00` leaf / `0x01` internal, no odd-leaf duplication — mitigates **CVE-2012-2459**)
+  - **Bech32m** checksummed `klt1...` account addresses (BIP-350; a single typo is rejected). Legacy `klt1<hex>` addresses still parse and are normalized.
+  - Hybrid Post-Quantum signatures (`Ed25519 + Dilithium3 / ML-DSA-65`, backwards compatible), including a `wallet-cli --pq` mode
+  - Authenticated `state_root` in every block header with **Merkle inclusion proofs** (`GET /proof/:address`) for light clients
+  - Native **time-locks** (`unlock_time`) and **M-of-N multisig approvals** in the transaction format (escrow, vesting, shared vaults) — no VM required
+  - **RFC 6962** domain-separated binary Merkle tree (`0x00` leaf / `0x01` internal, odd nodes promoted, no duplication — mitigates **CVE-2012-2459**)
   - BTC-style monetary policy: `50 KLT` initial block reward, halving every `210,000` blocks, `21,000,000 KLT` max supply, `8` decimals
   - SHA-256 Proof-of-Work helper (`pow.rs`) used by `wallet-cli mine`
 - **Node Daemon (`node`)**
@@ -32,7 +34,8 @@ Lightweight, modular blockchain written in Rust with Proof-of-Authority (PoA) co
   - **Argon2id** (**RFC 9106**: `64 MiB, t=3, p=4`) + **AES-256-GCM** with address AAD binding
   - `zeroize::Zeroizing` memory wiping & hidden interactive password prompt (`rpassword`)
   - Plain **Monero-style interactive prompt** (`shell`, default mode) + clean responsive `ratatui` mode (`tui`)
-  - Terminal QR code (`qr`), `history`, `tx`, `supply`, `balance`, `send`, and `mine`
+  - Terminal QR code (`qr`), `history`, `tx`, `supply`, `balance`, `send`, `proof` (light-client verification), and `mine`
+  - Hybrid PQ keystores (`keygen --pq`), time-locked sends (`send --lock-until`), and multisig sends (`--multisig-threshold`, `--approvers`, `--co-keystore`)
   - Windows installer script (`scripts/install-windows.ps1`) & double-click launcher (`scripts/Kilat-Wallet.bat`)
 
 ---
@@ -102,17 +105,36 @@ Just run the binary — it automatically opens or creates `wallet.keystore.json`
 Example commands inside the prompt:
 
 ```text
-[wallet klt0...]: help
-[wallet klt0...]: address
-[wallet klt0...]: balance
-[wallet klt0...]: transfer <klt0_address> 2.5 0.0001
-[wallet klt0...]: history
-[wallet klt0...]: tx <tx_hash>
-[wallet klt0...]: blocks
-[wallet klt0...]: supply
-[wallet klt0...]: mine
-[wallet klt0...]: qr
-[wallet klt0...]: exit
+[wallet klt1...]: help
+[wallet klt1...]: address
+[wallet klt1...]: balance
+[wallet klt1...]: transfer <klt1_address> 2.5 0.0001
+[wallet klt1...]: history
+[wallet klt1...]: tx <tx_hash>
+[wallet klt1...]: blocks
+[wallet klt1...]: supply
+[wallet klt1...]: mine
+[wallet klt1...]: qr
+[wallet klt1...]: exit
+```
+
+Advanced one-shot commands:
+
+```bash
+# Hybrid post-quantum keystore + transaction
+wallet-cli keygen --out pq.keystore.json --pq
+wallet-cli send --keystore pq.keystore.json --to klt1... --amount 1.5 --pq
+
+# Time-lock (not includable before the given unix timestamp)
+wallet-cli send --keystore pq.keystore.json --to klt1... --amount 10 --lock-until 1800000000
+
+# 2-of-3 approval policy: sender + any 2 co-signers must sign
+wallet-cli send --keystore owner.keystore.json --to klt1... --amount 5 \
+  --multisig-threshold 2 --approvers klt1...,klt1...,klt1... \
+  --co-keystore bob.keystore.json --co-keystore carol.keystore.json
+
+# Verify an account against the block's authenticated state root
+wallet-cli proof klt1...
 ```
 
 ### 4. Windows Build & Installer
@@ -143,8 +165,9 @@ Install on Windows (creates a Desktop shortcut **`Kilat Wallet`**):
 | `GET` | `/supply` | Circulating supply, max supply, next block reward |
 | `GET` | `/peers` | Configured P2P peer list |
 | `GET` | `/mempool` | Pending mempool transactions |
-| `GET` | `/balance/:address` | Balance & nonce for `klt0...` |
-| `GET` | `/address/:address/txs` | Recent transaction history for `klt0...` |
+| `GET` | `/balance/:address` | Balance & nonce for `klt1...` |
+| `GET` | `/proof/:address` | Merkle inclusion proof + tip `state_root` for light-client verification |
+| `GET` | `/address/:address/txs` | Recent transaction history for `klt1...` |
 | `GET` | `/blocks` | Latest blocks |
 | `GET` | `/blocks/:height` | Block by height |
 | `POST` | `/tx` | Submit a signed transaction |

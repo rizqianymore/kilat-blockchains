@@ -59,16 +59,16 @@ Cukup jalankan tanpa argumen:
 ./target/release/wallet-cli
 ```
 - Jika `wallet.keystore.json` **belum ada**, wallet otomatis meminta password baru (tersembunyi, tidak masuk `.bash_history`) dan membuatnya.
-- Jika `wallet.keystore.json` **sudah ada**, wallet langsung meminta password lalu membuka prompt `[wallet klt0...]:`.
+- Jika `wallet.keystore.json` **sudah ada**, wallet langsung meminta password lalu membuka prompt `[wallet klt1...]:`.
 
 Perintah di dalam prompt:
 
 | Perintah | Fungsi |
 | :--- | :--- |
 | `help` | Tampilkan daftar perintah |
-| `address` | Tampilkan alamat `klt0...` wallet |
+| `address` | Tampilkan alamat `klt1...` wallet |
 | `balance` | Cek saldo `KLT` dan nonce |
-| `transfer <tujuan> <jumlah> [fee]` | Kirim `KLT` (contoh: `transfer klt0... 2.5 0.0001`) |
+| `transfer <tujuan> <jumlah> [fee]` | Kirim `KLT` (contoh: `transfer klt1... 2.5 0.0001`) |
 | `tx <hash>` | Cek status transaksi (`pending` / `confirmed`) |
 | `history` | Tampilkan riwayat transaksi masuk/keluar |
 | `blocks` | Tampilkan 10 blok terbaru |
@@ -81,19 +81,38 @@ Perintah di dalam prompt:
 ### Perintah Sekali Jalan (Direct CLI)
 ```bash
 # Cek saldo
-./target/release/wallet-cli balance klt0...
+./target/release/wallet-cli balance klt1...
 
 # Kirim 1.5 KLT (password diminta interaktif tanpa echo)
-./target/release/wallet-cli send --keystore wallet.keystore.json --to klt0... --amount 1.5
+./target/release/wallet-cli send --keystore wallet.keystore.json --to klt1... --amount 1.5
 
 # Mining PoW dengan difficulty kustom
 ./target/release/wallet-cli mine --difficulty 4
 
 # Tampilkan QR code
-./target/release/wallet-cli qr klt0...
+./target/release/wallet-cli qr klt1...
 
 # Mode TUI sederhana (opsional)
 ./target/release/wallet-cli tui
+```
+
+### Lanjutan: PQ Hybrid, Time-Lock, Multisig, dan Bukti Light-Client
+```bash
+# Keystore dan transaksi hybrid post-quantum
+./target/release/wallet-cli keygen --out pq.keystore.json --pq
+./target/release/wallet-cli send --keystore pq.keystore.json --to klt1... --amount 1.5 --pq
+
+# Transfer dengan time-lock (tidak bisa masuk blok sebelum timestamp unix itu)
+./target/release/wallet-cli send --keystore wallet.keystore.json --to klt1... \
+  --amount 10 --lock-until 1800000000
+
+# Multisig native 2-dari-3: pengirim + 2 co-signer harus menyetujui
+./target/release/wallet-cli send --keystore owner.keystore.json --to klt1... --amount 5 \
+  --multisig-threshold 2 --approvers klt1...,klt1...,klt1... \
+  --co-keystore bob.keystore.json --co-keystore carol.keystore.json
+
+# Verifikasi saldo akun terhadap state_root blok yang terautentikasi
+./target/release/wallet-cli proof klt1...
 ```
 
 ---
@@ -138,8 +157,9 @@ node examples/client.mjs
 | `GET` | `/supply` | Total supply beredar, `max_supply`, `next_block_reward` |
 | `GET` | `/peers` | Daftar peer P2P |
 | `GET` | `/mempool` | Daftar transaksi pending |
-| `GET` | `/balance/:address` | Saldo & nonce akun `klt0...` |
-| `GET` | `/address/:address/txs` | Riwayat transaksi akun `klt0...` |
+| `GET` | `/balance/:address` | Saldo & nonce akun `klt1...` |
+| `GET` | `/proof/:address` | Bukti inklusi Merkle + `state_root` tip |
+| `GET` | `/address/:address/txs` | Riwayat transaksi akun `klt1...` |
 | `GET` | `/blocks` | Daftar blok terbaru |
 | `GET` | `/blocks/:height` | Detail blok berdasarkan tinggi |
 | `POST` | `/tx` | Kirim transaksi bertanda tangan (JSON) |

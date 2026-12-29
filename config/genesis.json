@@ -3,10 +3,10 @@
   "block_time_secs": 5,
   "genesis_timestamp": 1735430000,
   "validators": [
-    "klt08a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c"
   ],
   "alloc": {
-    "klt0d7c4a2a947b511c2dbe68a1edd039e495f21578606c4247246ea08a07866dec6": 1000000000000,
-    "klt08a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c": 1000000000000
+    "klt1mc430nnz62yxp09vd558stwwgge8kf96adatesaj3whu0jy0jylqg64z86": 1000000000000,
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c": 1000000000000
   }
 }

@@ -81,7 +81,7 @@ flowchart LR
     P["rpassword (hidden prompt)"] --> Z1["Zeroizing<String>"]
     Z1 --> KDF["Argon2id (RFC 9106: 64 MiB, t=3, p=4, 16B salt)"]
     KDF --> Z2["Zeroizing<[u8; 32]> key"]
-    Z2 --> AEAD["AES-256-GCM (12B nonce, AAD = klt0 address)"]
+    Z2 --> AEAD["AES-256-GCM (12B nonce, AAD = klt1 address)"]
     AEAD --> F["wallet.keystore.json (Unix mode 0600)"]
     Z2 -. "On Drop" .-> W["Volatile Memory Wiped"]
 ```

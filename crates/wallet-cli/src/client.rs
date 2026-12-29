@@ -1,4 +1,4 @@
-use chain_core::{Block, Transaction};
+use chain_core::{Block, StateProof, Transaction};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -20,7 +20,19 @@ pub struct StatusResponse {
     #[serde(default)]
     pub next_proposer: String,
     #[serde(default)]
+    pub state_root: String,
+    #[serde(default)]
     pub rpc_requires_api_key: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProofResponse {
+    pub address: String,
+    pub balance: u64,
+    pub nonce: u64,
+    pub height: u64,
+    pub state_root: String,
+    pub proof: StateProof,
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,6 +107,14 @@ impl RpcClient {
         address: &str,
     ) -> Result<BalanceResponse, Box<dyn std::error::Error>> {
         let url = format!("{}/balance/{address}", self.base_url);
+        let resp = self.http.get(url).send().await?.error_for_status()?;
+        Ok(resp.json().await?)
+    }
+
+    /// Fetches an account's Merkle inclusion proof and the state root of the
+    /// block it belongs to.
+    pub async fn proof(&self, address: &str) -> Result<ProofResponse, Box<dyn std::error::Error>> {
+        let url = format!("{}/proof/{address}", self.base_url);
         let resp = self.http.get(url).send().await?.error_for_status()?;
         Ok(resp.json().await?)
     }
