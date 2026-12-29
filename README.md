@@ -3,6 +3,8 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 
+**Docs:** [English Usage Guide](docs/USAGE_GUIDE.md) | [Panduan Bahasa Indonesia](docs/PANDUAN_PENGGUNAAN.md)
+
 Lightweight, modular blockchain written in Rust with Proof-of-Authority (PoA) consensus, hybrid post-quantum signatures, persistent `redb` storage, a built-in web block explorer, and a cross-platform CLI/TUI wallet (Linux & Windows).
 
 ---
