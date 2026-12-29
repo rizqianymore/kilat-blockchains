@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/chain-core",
+    "crates/node",
+    "crates/wallet-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+chain-core = { path = "crates/chain-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+hex = "0.4"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+clap = { version = "4", features = ["derive", "env"] }
+toml = "0.8"
+redb = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+base64 = "0.22"
+qrcode = "0.14"
+ratatui = "0.28"
+crossterm = "0.28"
+pqcrypto-dilithium = "0.5"
+pqcrypto-traits = "0.3"
