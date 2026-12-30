@@ -90,6 +90,11 @@ enum Commands {
         #[arg(long)]
         pq: bool,
     },
+    /// Change the password protecting an existing keystore file
+    Passwd {
+        #[arg(long, default_value = DEFAULT_KEYSTORE)]
+        keystore: String,
+    },
     /// Print the klt1 address derived from a 32-byte hex secret (genesis tooling)
     Addr {
         #[arg(long)]
@@ -231,6 +236,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ks.version,
                 if pq { "hybrid PQ" } else { "ed25519" }
             );
+        }
+        Commands::Passwd { keystore } => {
+            if !Path::new(&keystore).exists() {
+                return Err(format!("keystore not found: {keystore}").into());
+            }
+            let old_pw = Zeroizing::new(rpassword::prompt_password("Current password: ")?);
+            let kp = load_keystore(&keystore, old_pw.as_str())?;
+            let new_pw = Zeroizing::new(rpassword::prompt_password("New password: ")?);
+            let confirm_pw = Zeroizing::new(rpassword::prompt_password("Confirm new password: ")?);
+            if new_pw.as_str() != confirm_pw.as_str() {
+                return Err("new passwords do not match".into());
+            }
+            save_keystore(&keystore, &kp, new_pw.as_str())?;
+            println!("Password updated for {keystore} ({})", kp.address());
         }
         Commands::Addr { secret_hex } => {
             let bytes = hex::decode(secret_hex.trim())?;

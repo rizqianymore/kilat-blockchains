@@ -40,9 +40,13 @@ pub async fn run_shell(
         match cmd {
             "help" | "?" => {
                 println!("Commands:");
-                println!("  address                       Show wallet address");
+                println!(
+                    "  address                       Show wallet address (klt0 & klt1 Bech32m)"
+                );
                 println!("  balance                       Show balance and nonce");
-                println!("  transfer <to> <amount> [fee]  Send KLT (alias: send)");
+                println!(
+                    "  transfer <to> <amount> [fee]  Send KLT with confirmation (alias: send)"
+                );
                 println!("  tx <hash>                     Look up transaction status");
                 println!("  history                       Show recent transactions");
                 println!("  blocks                        Show latest blocks");
@@ -52,7 +56,16 @@ pub async fn run_shell(
                 println!("  qr                            Print QR code for wallet address");
                 println!("  exit                          Quit (alias: quit)");
             }
-            "address" => println!("{address}"),
+            "address" => {
+                println!("klt0 : {address}");
+                if let Ok(addr) = Address::from_hex(&address) {
+                    if let Ok(bytes) = addr.to_bytes() {
+                        if let Ok(klt1) = chain_core::bech32m::encode_klt1(&bytes) {
+                            println!("klt1 : {klt1}  (Bech32m checksummed)");
+                        }
+                    }
+                }
+            }
             "balance" | "refresh" => print_balance(client, &address).await,
             "status" => match client.status().await {
                 Ok(s) => println!(
@@ -160,6 +173,23 @@ pub async fn run_shell(
                         continue;
                     }
                 };
+                print!(
+                    "Confirm send {} {COIN_TICKER} to {} (fee {} {COIN_TICKER})? [y/N]: ",
+                    format_amount(amount_raw),
+                    to_addr,
+                    format_amount(fee_raw)
+                );
+                stdout.flush()?;
+                let mut confirm = String::new();
+                if stdin.lock().read_line(&mut confirm)? == 0 {
+                    println!("Cancelled.");
+                    continue;
+                }
+                if !matches!(confirm.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                    println!("Cancelled.");
+                    continue;
+                }
+
                 let status = match client.status().await {
                     Ok(s) => s,
                     Err(e) => {
