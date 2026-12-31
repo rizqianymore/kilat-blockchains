@@ -32,7 +32,7 @@ RUST_LOG=info ./target/release/node --config config/node-1.toml
 ```
 
 Available endpoints once running:
-- **Web Block Explorer**: `http://127.0.0.1:8001/explorer`
+- **Web Block Explorer**: `http://127.0.0.1:8001/`
 - **Prometheus Metrics**: `http://127.0.0.1:8001/metrics`
 - **Health Check**: `http://127.0.0.1:8001/health`
 - **Status RPC**: `http://127.0.0.1:8001/status`
@@ -150,7 +150,8 @@ node examples/client.mjs
 ### RPC Endpoint Reference
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/explorer` | Built-in web block explorer |
+| `GET` | `/` | Bootstrap 5 web block explorer |
+| `GET` | `/explorer` | Legacy alias, permanent redirect to `/` |
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/health` | Health check & tip height |
 | `GET` | `/status` | Node info, `chain_id`, `tip_height`, `mempool_size` |

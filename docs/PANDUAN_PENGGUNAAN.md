@@ -32,7 +32,7 @@ RUST_LOG=info ./target/release/node --config config/node-1.toml
 ```
 
 Akses setelah node menyala:
-- **Web Block Explorer**: `http://127.0.0.1:8001/explorer`
+- **Web Block Explorer**: `http://127.0.0.1:8001/`
 - **Prometheus Metrics**: `http://127.0.0.1:8001/metrics`
 - **Health Check**: `http://127.0.0.1:8001/health`
 - **Status RPC**: `http://127.0.0.1:8001/status`
@@ -150,7 +150,8 @@ node examples/client.mjs
 ### Daftar Endpoint RPC
 | Method | Endpoint | Keterangan |
 | :--- | :--- | :--- |
-| `GET` | `/explorer` | Web Block Explorer bawaan |
+| `GET` | `/` | Web Block Explorer (Bootstrap 5) |
+| `GET` | `/explorer` | Alias lama, redirect permanen ke `/` |
 | `GET` | `/metrics` | Metrik Prometheus |
 | `GET` | `/health` | Health check & tinggi blok |
 | `GET` | `/status` | Info node, `chain_id`, `tip_height`, `mempool_size` |
